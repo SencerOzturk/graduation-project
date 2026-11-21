@@ -19,8 +19,13 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 
+
 /* Private includes ----------------------------------------------------------*/
+
 /* USER CODE BEGIN Includes */
+#include "mpu9250.h"
+#include <stdio.h>
+#include <string.h>
 
 /* USER CODE END Includes */
 
@@ -31,9 +36,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SERVO_0_DEG    600   // us
-#define SERVO_90_DEG   1500  // us
-#define SERVO_180_DEG  2400  // us
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -44,12 +47,27 @@
 
 /* Private variables ---------------------------------------------------------*/
 
+I2C_HandleTypeDef hi2c1;
+
 TIM_HandleTypeDef htim2;
 
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
+/* USER CODE BEGIN PV */
+uint8_t sensor_status;
+int16_t ax, ay, az;
+int16_t gx, gy, gz;
 
+float accel_x_g, accel_y_g, accel_z_g;
+float gyro_x_dps, gyro_y_dps, gyro_z_dps;
+char uart_buf[128];
+/* USER CODE END PV */
+/* USER CODE BEGIN PV */
+uint8_t sensor_status;
+int16_t ax, ay, az;
+int16_t gx, gy, gz;
+/* USER CODE END PV */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -57,6 +75,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_TIM2_Init(void);
+static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -97,8 +116,21 @@ int main(void)
   MX_GPIO_Init();
   MX_USART2_UART_Init();
   MX_TIM2_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
+  HAL_Delay(50);
+    if (MPU9250_Init() == HAL_OK)
+    {
+        sensor_status = 1;
+        char *msg = "MPU9250 Basariyla Baslatildi!\r\n";
+        HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
+    }
+    else
+    {
+        sensor_status = 0;
+        char *msg = "HATA: MPU9250 bulunamadi (sensor_status = 0)!\r\n";
+        HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
+    }
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -111,14 +143,33 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-	  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, SERVO_0_DEG);
-	    HAL_Delay(1500);
+	  if (sensor_status == 1)
+	        {
+	            if (MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK &&
+	                MPU9250_ReadGyro(&gx, &gy, &gz) == HAL_OK)
+	            {
+	                accel_x_g = ax / 16384.0f;
+	                accel_y_g = ay / 16384.0f;
+	                accel_z_g = az / 16384.0f;
 
-	    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, SERVO_90_DEG);
-	    HAL_Delay(1500);
+	                gyro_x_dps = gx / 131.0f;
+	                gyro_y_dps = gy / 131.0f;
+	                gyro_z_dps = gz / 131.0f;
 
-	    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, SERVO_180_DEG);
-	    HAL_Delay(1500);
+	                snprintf(uart_buf, sizeof(uart_buf),
+	                         "ACC: %6.2f %6.2f %6.2f | GYRO: %6.2f %6.2f %6.2f\r\n",
+	                         accel_x_g, accel_y_g, accel_z_g,
+	                         gyro_x_dps, gyro_y_dps, gyro_z_dps);
+
+	                HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 100);
+	            }
+	        }
+	        else
+	        {
+	            char *err_msg = "Sensorden veri okunamiyor, kablolari kontrol et...\r\n";
+	            HAL_UART_Transmit(&huart2, (uint8_t *)err_msg, strlen(err_msg), 100);
+	        }
+	        HAL_Delay(200);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -179,6 +230,40 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief I2C1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C1_Init(void)
+{
+
+  /* USER CODE BEGIN I2C1_Init 0 */
+
+  /* USER CODE END I2C1_Init 0 */
+
+  /* USER CODE BEGIN I2C1_Init 1 */
+
+  /* USER CODE END I2C1_Init 1 */
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.ClockSpeed = 100000;
+  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C1_Init 2 */
+
+  /* USER CODE END I2C1_Init 2 */
+
 }
 
 /**
