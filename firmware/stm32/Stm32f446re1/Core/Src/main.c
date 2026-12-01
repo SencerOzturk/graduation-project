@@ -148,9 +148,10 @@ int main(void)
    // 2. Başlangıç açısını ivmeölçerden al (0'dan başlayıp gecikme yapmasın diye)
    if (sensor_status == 1 && MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK)
    {
-       accel_x_g = ax / ACCEL_SENS;
-       accel_y_g = ay / ACCEL_SENS;
-       accel_z_g = (az / ACCEL_SENS) - ACCEL_OFFSET_Z;
+	      accel_x_g = ((ax / ACCEL_SENS) - ACC_X_OFFSET) / ACC_X_SCALE;
+	      accel_y_g = ((ay / ACCEL_SENS) - ACC_Y_OFFSET) / ACC_Y_SCALE;
+	      accel_z_g = ((az / ACCEL_SENS) - ACC_Z_OFFSET) / ACC_Z_SCALE;
+
 
        roll_acc  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
        pitch_acc = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
@@ -166,52 +167,88 @@ int main(void)
 
    while (1)
    {
-       uint32_t now = DWT->CYCCNT;
-       float dt = (now - last) / (float)SystemCoreClock;
-       last = now;
+	   uint32_t now = DWT->CYCCNT;
+	        float dt = (now - last) / (float)SystemCoreClock;
+	        last = now;
 
-       if (sensor_status == 1)
-       {
-           if (MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK &&
-               MPU9250_ReadGyroDPS(&gyro_x_dps, &gyro_y_dps, &gyro_z_dps) == HAL_OK)
-           {
-               // İvmeölçer verilerini g birimine çevir ve Z ofsetini çıkar
-               accel_x_g = ax / ACCEL_SENS;
-               accel_y_g = ay / ACCEL_SENS;
-               accel_z_g = (az / ACCEL_SENS) - ACCEL_OFFSET_Z;
+	        if (sensor_status == 1)
+	        {
+	            if (MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK &&
+	                MPU9250_ReadGyroDPS(&gyro_x_dps, &gyro_y_dps, &gyro_z_dps) == HAL_OK)
+	            {
+	                // 1. İvmeölçer verilerini kalibrasyon sabitleriyle g birimine çevir
+	                accel_x_g = ((ax / ACCEL_SENS) - ACC_X_OFFSET) / ACC_X_SCALE;
+	                accel_y_g = ((ay / ACCEL_SENS) - ACC_Y_OFFSET) / ACC_Y_SCALE;
+	                accel_z_g = ((az / ACCEL_SENS) - ACC_Z_OFFSET) / ACC_Z_SCALE;
 
-               // İvmeölçerden anlık açıları hesapla
-               roll_acc  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
-               pitch_acc = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
+	                // 2. İvmeölçerden anlık açıları hesapla
+	                roll_acc  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
+	                pitch_acc = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
 
-               // Sadece jiroskop açısı (karşılaştırma için)
-               roll_g  += gyro_x_dps * dt;
-               pitch_g += gyro_y_dps * dt;
+	                // 3. Complementary Filter (Tamamlayıcı Filtre)
+	                roll  = ALPHA * (roll  + gyro_x_dps * dt) + (1.0f - ALPHA) * roll_acc;
+	                pitch = ALPHA * (pitch + gyro_y_dps * dt) + (1.0f - ALPHA) * pitch_acc;
 
-               // Complementary Filter (Tamamlayıcı Filtre)
-               roll  = ALPHA * (roll  + gyro_x_dps * dt) + (1.0f - ALPHA) * roll_acc;
-               pitch = ALPHA * (pitch + gyro_y_dps * dt) + (1.0f - ALPHA) * pitch_acc;
+	                // 4. Trim (sıfır ayarı) ve 2 saniyelik (200 örnek) ölçüm komutu
+	                static uint16_t m_cnt = 0;
+	                static float m_r = 0.0f, m_p = 0.0f, m_r2 = 0.0f, m_p2 = 0.0f;
+	                static float roll_trim = 0.0f, pitch_trim = 0.0f;
+	                uint8_t key;
 
-               // 100 Hz döngüde her 10 adımda 1 kez (10 Hz) ekrana yazdır
-               if (++cnt >= 10)
-               {
-                   cnt = 0;
-                   snprintf(uart_buf, sizeof(uart_buf),
-                            "dt:%.4f | R acc:%6.2f gyr:%6.2f cf:%6.2f | P acc:%6.2f gyr:%6.2f cf:%6.2f\r\n",
-                            dt, roll_acc, roll_g, roll, pitch_acc, pitch_g, pitch);
-                   HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 100);
-               }
-           }
-       }
-       else
-       {
-           char *err_msg = "Sensorden veri okunamiyor, kablolari kontrol et...\r\n";
-           HAL_UART_Transmit(&huart2, (uint8_t *)err_msg, strlen(err_msg), 100);
-           HAL_Delay(200);
-       }
+	                float roll_out  = roll  - roll_trim;
+	                float pitch_out = pitch - pitch_trim;
 
-       // Döngüyü tam 10 ms (100 Hz) olacak şekilde sabitle
-       while ((DWT->CYCCNT - now) < PERIOD);
+	                if (m_cnt == 0 && HAL_UART_Receive(&huart2, &key, 1, 0) == HAL_OK)
+	                {
+	                    if (key == 'm' || key == 'M')
+	                    {
+	                        m_cnt = 200; // 2 saniyelik ölçüm başlat
+	                        char *start_msg = "Olcum aliniyor (2 sn)...\r\n";
+	                        HAL_UART_Transmit(&huart2, (uint8_t *)start_msg, strlen(start_msg), 100);
+	                    }
+	                    else if (key == 't' || key == 'T')
+	                    {
+	                        roll_trim  = roll;
+	                        pitch_trim = pitch;
+	                        snprintf(uart_buf, sizeof(uart_buf),
+	                                 "TRIM: roll %.2f, pitch %.2f\r\n", roll_trim, pitch_trim);
+	                        HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 100);
+	                    }
+	                }
+
+	                if (m_cnt > 0)
+	                {
+	                    m_r  += roll_out;
+	                    m_r2 += roll_out * roll_out;
+	                    m_p  += pitch_out;
+	                    m_p2 += pitch_out * pitch_out;
+
+	                    if (--m_cnt == 0)
+	                    {
+	                        float mr = m_r / 200.0f;
+	                        float mp = m_p / 200.0f;
+	                        float std_r = sqrtf(fmaxf(0.0f, (m_r2 / 200.0f) - (mr * mr)));
+	                        float std_p = sqrtf(fmaxf(0.0f, (m_p2 / 200.0f) - (mp * mp)));
+
+	                        snprintf(uart_buf, sizeof(uart_buf),
+	                                 "OLCUM | roll: %7.2f (std %.2f) | pitch: %7.2f (std %.2f)\r\n",
+	                                 mr, std_r, mp, std_p);
+	                        HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 100);
+
+	                        m_r = m_p = m_r2 = m_p2 = 0.0f;
+	                    }
+	                }
+	            }
+	        }
+	        else
+	        {
+	            char *err_msg = "Sensorden veri okunamiyor, kablolari kontrol et...\r\n";
+	            HAL_UART_Transmit(&huart2, (uint8_t *)err_msg, strlen(err_msg), 100);
+	            HAL_Delay(200);
+	        }
+
+	        // Döngüyü tam 10 ms (100 Hz) olacak şekilde sabitle
+	        while ((DWT->CYCCNT - now) < PERIOD);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */

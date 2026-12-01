@@ -180,3 +180,86 @@ HAL_StatusTypeDef MPU9250_ReadGyroDPS(float *gyro_x_dps, float *gyro_y_dps, floa
 }
 
 
+#include <string.h>
+
+extern UART_HandleTypeDef huart2;
+
+static void UART_SendText(const char *str)
+{
+    HAL_UART_Transmit(&huart2, (uint8_t *)str, strlen(str), 200);
+}
+
+static void UART_WaitKey(void)
+{
+    uint8_t c;
+    // Tamponda önceden kalmış karakter varsa temizle
+    __HAL_UART_FLUSH_DRREGISTER(&huart2);
+    while (HAL_UART_Receive(&huart2, &c, 1, HAL_MAX_DELAY) != HAL_OK);
+}
+
+static void MPU_ReadAccel_g(float a[3])
+{
+    int16_t raw_x = 0, raw_y = 0, raw_z = 0;
+    if (MPU9250_ReadAccel(&raw_x, &raw_y, &raw_z) == HAL_OK)
+    {
+        a[0] = raw_x / ACCEL_SENS;
+        a[1] = raw_y / ACCEL_SENS;
+        a[2] = raw_z / ACCEL_SENS;
+    }
+}
+
+static float Accel_AxisAverage(uint8_t axis, uint16_t n)
+{
+    float sum = 0.0f, a[3] = {0};
+    for (uint16_t i = 0; i < n; i++)
+    {
+        MPU_ReadAccel_g(a);
+        sum += a[axis];
+        HAL_Delay(5);
+    }
+    return sum / n;
+}
+
+void Accel_Calibrate6(void)
+{
+    const char *ad[3] = {"X", "Y", "Z"};
+    float up[3], dn[3];
+    char msg[128];
+
+    UART_SendText("\r\n===== 6 KONUMLU IVMEOLCER KALIBRASYONU =====\r\n");
+
+    for (int k = 0; k < 3; k++)
+    {
+        snprintf(msg, sizeof(msg), "\r\n%s ekseni YUKARI bakacak sekilde koy, sabitle ve PuTTY'de bir tusa bas...\r\n", ad[k]);
+        UART_SendText(msg);
+        UART_WaitKey();
+        UART_SendText("  Olculuyor, kipirdatma...\r\n");
+        HAL_Delay(500);
+        up[k] = Accel_AxisAverage(k, 200);
+        snprintf(msg, sizeof(msg), "  %s_up = %.4f\r\n", ad[k], up[k]);
+        UART_SendText(msg);
+
+        snprintf(msg, sizeof(msg), "%s ekseni ASAGI bakacak sekilde koy, sabitle ve PuTTY'de bir tusa bas...\r\n", ad[k]);
+        UART_SendText(msg);
+        UART_WaitKey();
+        UART_SendText("  Olculuyor, kipirdatma...\r\n");
+        HAL_Delay(500);
+        dn[k] = Accel_AxisAverage(k, 200);
+        snprintf(msg, sizeof(msg), "  %s_down = %.4f\r\n", ad[k], dn[k]);
+        UART_SendText(msg);
+    }
+
+    UART_SendText("\r\n--- Koda kopyala ---\r\n");
+    for (int k = 0; k < 3; k++)
+    {
+        snprintf(msg, sizeof(msg), "#define ACC_%s_OFFSET %.5ff\r\n", ad[k], (up[k] + dn[k]) / 2.0f);
+        UART_SendText(msg);
+        snprintf(msg, sizeof(msg), "#define ACC_%s_SCALE  %.5ff\r\n", ad[k], (up[k] - dn[k]) / 2.0f);
+        UART_SendText(msg);
+    }
+    UART_SendText("---------------------\r\n\r\n");
+}
+
+
+
+

@@ -38,7 +38,18 @@ HAL_StatusTypeDef MPU9250_ReadGyroDPS(float *gyro_x_dps, float *gyro_y_dps, floa
 #define ACCEL_SENS   16384.0f      // ±2g
 #define RAD_TO_DEG   57.2957795f
 
-#define ACCEL_OFFSET_Z  -0.035f
+
 #define ALPHA            0.98f
+
+void Accel_Calibrate6(void);
+
+
+#define ACC_X_OFFSET  0.01968f
+#define ACC_X_SCALE   0.99739f
+#define ACC_Y_OFFSET  0.00891f
+#define ACC_Y_SCALE   1.00120f
+#define ACC_Z_OFFSET -0.05528f
+#define ACC_Z_SCALE   1.01690f
+
 
 #endif
