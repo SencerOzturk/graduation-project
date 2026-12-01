@@ -100,3 +100,83 @@ HAL_StatusTypeDef MPU9250_ReadGyro(int16_t *gyro_x, int16_t *gyro_y, int16_t *gy
 
     return HAL_OK;
 }
+
+#define SAMPLE_COUNT 1000
+
+float gyro_bias_x = 0.0f;
+float gyro_bias_y = 0.0f;
+float gyro_bias_z = 0.0f;
+
+void MPU9250_CalibrateGyro(void)
+{
+    int32_t gyro_sum_x = 0;
+    int32_t gyro_sum_y = 0;
+    int32_t gyro_sum_z = 0;
+
+    int16_t gyro_x, gyro_y, gyro_z;
+
+    printf("===== GYROSCOPE CALIBRATION =====\r\n");
+
+    // Sensorun mekanik olarak sabitlenmesini bekle
+    HAL_Delay(2000);
+
+    for (int i = 0; i < SAMPLE_COUNT; i++)
+    {
+        if (MPU9250_ReadGyro(&gyro_x, &gyro_y, &gyro_z) != HAL_OK)
+        {
+            printf("ERROR: Gyroscope read failed!\r\n");
+            return;
+        }
+
+        gyro_sum_x += gyro_x;
+        gyro_sum_y += gyro_y;
+        gyro_sum_z += gyro_z;
+
+        HAL_Delay(10);
+    }
+
+    gyro_bias_x = (float)gyro_sum_x / SAMPLE_COUNT;
+    gyro_bias_y = (float)gyro_sum_y / SAMPLE_COUNT;
+    gyro_bias_z = (float)gyro_sum_z / SAMPLE_COUNT;
+
+    printf("\r\n===== CALIBRATION RESULTS =====\r\n");
+
+    printf("Raw Bias X: %.2f\r\n", gyro_bias_x);
+    printf("Raw Bias Y: %.2f\r\n", gyro_bias_y);
+    printf("Raw Bias Z: %.2f\r\n", gyro_bias_z);
+
+    printf("\r\n===== BIAS IN DEG/SEC =====\r\n");
+
+    printf("X: %.4f\r\n", gyro_bias_x / 131.0f);
+    printf("Y: %.4f\r\n", gyro_bias_y / 131.0f);
+    printf("Z: %.4f\r\n", gyro_bias_z / 131.0f);
+
+    printf("\r\nCalibration completed!\r\n");
+}
+
+HAL_StatusTypeDef MPU9250_ReadGyroDPS(float *gyro_x_dps, float *gyro_y_dps, float *gyro_z_dps)
+{
+    int16_t gyro_x_raw = 0;
+    int16_t gyro_y_raw = 0;
+    int16_t gyro_z_raw = 0;
+
+    // 1. Ham verileri oku
+    if (MPU9250_ReadGyro(&gyro_x_raw, &gyro_y_raw, &gyro_z_raw) != HAL_OK)
+    {
+        return HAL_ERROR;
+    }
+
+    // 2. Ham verilerden bias değerlerini çıkar
+    float gyro_x_corrected = (float)gyro_x_raw - GYRO_BIAS_X;
+    float gyro_y_corrected = (float)gyro_y_raw - GYRO_BIAS_Y;
+    float gyro_z_corrected = (float)gyro_z_raw - GYRO_BIAS_Z;
+
+    // 3. Fiziksel birime (derece/saniye - dps) dönüştür
+    *gyro_x_dps = gyro_x_corrected / 131.0f;
+    *gyro_y_dps = gyro_y_corrected / 131.0f;
+    *gyro_z_dps = gyro_z_corrected / 131.0f;
+
+    return HAL_OK;
+}
+
+

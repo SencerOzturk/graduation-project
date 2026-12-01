@@ -18,4 +18,27 @@ HAL_StatusTypeDef MPU9250_Init(void);
 HAL_StatusTypeDef MPU9250_ReadAccel(int16_t *accel_x, int16_t *accel_y, int16_t *accel_z);
 HAL_StatusTypeDef MPU9250_ReadGyro(int16_t *gyro_x, int16_t *gyro_y, int16_t *gyro_z);
 
+#include <stdio.h>
+
+extern float gyro_bias_x;
+extern float gyro_bias_y;
+extern float gyro_bias_z;
+
+void MPU9250_CalibrateGyro(void);
+
+#define GYRO_BIAS_X -375.087341f
+#define GYRO_BIAS_Y   74.036664f
+#define GYRO_BIAS_Z  -67.764669f
+
+HAL_StatusTypeDef MPU9250_ReadGyroDPS(float *gyro_x_dps, float *gyro_y_dps, float *gyro_z_dps);
+
+
+#include <math.h>
+
+#define ACCEL_SENS   16384.0f      // ±2g
+#define RAD_TO_DEG   57.2957795f
+
+#define ACCEL_OFFSET_Z  -0.035f
+#define ALPHA            0.98f
+
 #endif
