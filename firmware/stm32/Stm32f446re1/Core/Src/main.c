@@ -19,13 +19,13 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 
-
 /* Private includes ----------------------------------------------------------*/
-
 /* USER CODE BEGIN Includes */
 #include "mpu9250.h"
 #include <stdio.h>
 #include <string.h>
+#include "servo.h"
+
 
 /* USER CODE END Includes */
 
@@ -36,6 +36,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define SERVO_CAL_MODE 0
+#define ACTIVE_TEST_SERVO   1
 
 /* USER CODE END PD */
 
@@ -54,7 +56,33 @@ TIM_HandleTypeDef htim2;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-/* USER CODE BEGIN PV */
+Servo_t servo_roll = {
+    .htim          = &htim2,
+    .channel       = TIM_CHANNEL_1,     /* PA0 */
+    .us_0          = 500,
+    .us_90         = 1500,
+    .us_180        = 2500,
+    .min_deg       = 60.0f,
+    .max_deg       = 120.0f,
+    .max_speed_dps = 60.0f,
+};
+
+Servo_t servo_pitch = {
+    .htim          = &htim2,
+    .channel       = TIM_CHANNEL_2,     /* PA1 */
+    .us_0          = 500,
+    .us_90         = 1500,
+    .us_180        = 2500,
+    .min_deg       = 60.0f,
+    .max_deg       = 120.0f,
+    .max_speed_dps = 60.0f,
+};
+
+#if SERVO_CAL_MODE
+volatile uint16_t g_cal_us = 1500;
+#endif
+
+
 uint8_t sensor_status;
 int16_t ax, ay, az;
 int16_t gx, gy, gz;
@@ -63,9 +91,6 @@ float accel_x_g, accel_y_g, accel_z_g;
 float a_norm, roll_acc, pitch_acc;
 float gyro_x_dps, gyro_y_dps, gyro_z_dps;
 char uart_buf[128];
-/* USER CODE END PV */
-/* USER CODE BEGIN PV */
-/* USER CODE END PV */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -116,8 +141,11 @@ int main(void)
   MX_TIM2_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  HAL_Delay(50);
-    if (MPU9250_Init() == HAL_OK)
+    Servo_Init(&servo_roll,  90.0f);
+    Servo_Init(&servo_pitch, 90.0f);
+    HAL_Delay(1000);
+
+    /*if (MPU9250_Init() == HAL_OK)
     {
         sensor_status = 1;
 
@@ -128,7 +156,7 @@ int main(void)
         sensor_status = 0;
         char *msg = "HATA: MPU9250 bulunamadi (sensor_status = 0)!\r\n";
         HAL_UART_Transmit(&huart2, (uint8_t*)msg, strlen(msg), 100);
-    }
+    }*/
   /* USER CODE END 2 */
 
   /* Initialize leds */
@@ -139,8 +167,29 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+
+#if SERVO_CAL_MODE
+  while (1)
+  {
+    Servo_WriteUs(&servo_roll,  g_cal_us);
+    Servo_WriteUs(&servo_pitch, g_cal_us);
+    HAL_Delay(20);
+    /* USER CODE END WHILE */
+    /* USER CODE BEGIN 3 */
+  }
+#else
+  static const float roll_seq[]  = { 90.0f, 70.0f, 90.0f, 110.0f };
+  static const float pitch_seq[] = { 90.0f, 110.0f, 70.0f, 90.0f, 100.0f };
+  const uint8_t roll_n  = sizeof(roll_seq)  / sizeof(roll_seq[0]);
+  const uint8_t pitch_n = sizeof(pitch_seq) / sizeof(pitch_seq[0]);
+
+  uint8_t  r_idx = 0, p_idx = 0;
+  uint8_t  r_hold = 0, p_hold = 0;
+  uint32_t r_t0 = 0, p_t0 = 0;
+
+
   // 1. DWT (Data Watchpoint and Trace) hassas zaman sayacını başlat
-   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+   /*CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
    DWT->CYCCNT = 0;
    DWT->CTRL  |= DWT_CTRL_CYCCNTENA_Msk;
    const uint32_t PERIOD = SystemCoreClock / 100; // Tam 10 ms (100 Hz)
@@ -163,97 +212,42 @@ int main(void)
    float pitch_g = pitch_acc;
 
    uint32_t last = DWT->CYCCNT;
-   uint8_t cnt = 0;
+   uint8_t cnt = 0;*/
 
    while (1)
    {
-	   uint32_t now = DWT->CYCCNT;
-	        float dt = (now - last) / (float)SystemCoreClock;
-	        last = now;
 
-	        if (sensor_status == 1)
-	        {
-	            if (MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK &&
-	                MPU9250_ReadGyroDPS(&gyro_x_dps, &gyro_y_dps, &gyro_z_dps) == HAL_OK)
-	            {
-	                // 1. İvmeölçer verilerini kalibrasyon sabitleriyle g birimine çevir
-	                accel_x_g = ((ax / ACCEL_SENS) - ACC_X_OFFSET) / ACC_X_SCALE;
-	                accel_y_g = ((ay / ACCEL_SENS) - ACC_Y_OFFSET) / ACC_Y_SCALE;
-	                accel_z_g = ((az / ACCEL_SENS) - ACC_Z_OFFSET) / ACC_Z_SCALE;
+	    uint32_t now = HAL_GetTick();
 
-	                // 2. İvmeölçerden anlık açıları hesapla
-	                roll_acc  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
-	                pitch_acc = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
+	    Servo_Update(&servo_roll);
+	    if (Servo_AtTarget(&servo_roll)) {
+	      if (!r_hold)                       { r_hold = 1; r_t0 = now; }
+	      else if (now - r_t0 >= 1000U) {
+	        r_hold = 0;
+	        r_idx  = (uint8_t)((r_idx + 1U) % roll_n);
+	        Servo_SetTarget(&servo_roll, roll_seq[r_idx]);
+	      }
+	    }
 
-	                // 3. Complementary Filter (Tamamlayıcı Filtre)
-	                roll  = ALPHA * (roll  + gyro_x_dps * dt) + (1.0f - ALPHA) * roll_acc;
-	                pitch = ALPHA * (pitch + gyro_y_dps * dt) + (1.0f - ALPHA) * pitch_acc;
+	    Servo_Update(&servo_pitch);
+	    if (Servo_AtTarget(&servo_pitch)) {
+	      if (!p_hold)                       { p_hold = 1; p_t0 = now; }
+	      else if (now - p_t0 >= 1500U) {
+	        p_hold = 0;
+	        p_idx  = (uint8_t)((p_idx + 1U) % pitch_n);
+	        Servo_SetTarget(&servo_pitch, pitch_seq[p_idx]);
+	      }
+	    }
 
-	                // 4. Trim (sıfır ayarı) ve 2 saniyelik (200 örnek) ölçüm komutu
-	                static uint16_t m_cnt = 0;
-	                static float m_r = 0.0f, m_p = 0.0f, m_r2 = 0.0f, m_p2 = 0.0f;
-	                static float roll_trim = 0.0f, pitch_trim = 0.0f;
-	                uint8_t key;
+	    (void)ACTIVE_TEST_SERVO;
 
-	                float roll_out  = roll  - roll_trim;
-	                float pitch_out = pitch - pitch_trim;
 
-	                if (m_cnt == 0 && HAL_UART_Receive(&huart2, &key, 1, 0) == HAL_OK)
-	                {
-	                    if (key == 'm' || key == 'M')
-	                    {
-	                        m_cnt = 200; // 2 saniyelik ölçüm başlat
-	                        char *start_msg = "Olcum aliniyor (2 sn)...\r\n";
-	                        HAL_UART_Transmit(&huart2, (uint8_t *)start_msg, strlen(start_msg), 100);
-	                    }
-	                    else if (key == 't' || key == 'T')
-	                    {
-	                        roll_trim  = roll;
-	                        pitch_trim = pitch;
-	                        snprintf(uart_buf, sizeof(uart_buf),
-	                                 "TRIM: roll %.2f, pitch %.2f\r\n", roll_trim, pitch_trim);
-	                        HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 100);
-	                    }
-	                }
-
-	                if (m_cnt > 0)
-	                {
-	                    m_r  += roll_out;
-	                    m_r2 += roll_out * roll_out;
-	                    m_p  += pitch_out;
-	                    m_p2 += pitch_out * pitch_out;
-
-	                    if (--m_cnt == 0)
-	                    {
-	                        float mr = m_r / 200.0f;
-	                        float mp = m_p / 200.0f;
-	                        float std_r = sqrtf(fmaxf(0.0f, (m_r2 / 200.0f) - (mr * mr)));
-	                        float std_p = sqrtf(fmaxf(0.0f, (m_p2 / 200.0f) - (mp * mp)));
-
-	                        snprintf(uart_buf, sizeof(uart_buf),
-	                                 "OLCUM | roll: %7.2f (std %.2f) | pitch: %7.2f (std %.2f)\r\n",
-	                                 mr, std_r, mp, std_p);
-	                        HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 100);
-
-	                        m_r = m_p = m_r2 = m_p2 = 0.0f;
-	                    }
-	                }
-	            }
-	        }
-	        else
-	        {
-	            char *err_msg = "Sensorden veri okunamiyor, kablolari kontrol et...\r\n";
-	            HAL_UART_Transmit(&huart2, (uint8_t *)err_msg, strlen(err_msg), 100);
-	            HAL_Delay(200);
-	        }
-
-	        // Döngüyü tam 10 ms (100 Hz) olacak şekilde sabitle
-	        while ((DWT->CYCCNT - now) < PERIOD);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
 
   }
+#endif
   /* USER CODE END 3 */
 }
 
@@ -369,7 +363,7 @@ static void MX_TIM2_Init(void)
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
   htim2.Init.Period = 19999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_ENABLE;
   if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
   {
     Error_Handler();
@@ -394,6 +388,10 @@ static void MX_TIM2_Init(void)
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
   if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
   {
     Error_Handler();
   }
