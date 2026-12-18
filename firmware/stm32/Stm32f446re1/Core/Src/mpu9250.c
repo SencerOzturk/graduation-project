@@ -12,7 +12,7 @@ static HAL_StatusTypeDef MPU9250_WriteRegister(uint8_t reg, uint8_t data)
         I2C_MEMADD_SIZE_8BIT,
         &data,
         1,
-        100
+        5
     );
 }
 
@@ -25,7 +25,7 @@ HAL_StatusTypeDef MPU9250_ReadRegister(uint8_t reg, uint8_t *data)
         I2C_MEMADD_SIZE_8BIT,
         data,
         1,
-        100
+        5
     );
 }
 

@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "cmsis_os.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -58,6 +59,13 @@ TIM_HandleTypeDef htim2;
 
 UART_HandleTypeDef huart2;
 
+/* Definitions for defaultTask */
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 /* USER CODE BEGIN PV */
 Servo_t servo_roll = {
     .htim          = &htim2,
@@ -107,8 +115,10 @@ static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_I2C1_Init(void);
-/* USER CODE BEGIN PFP */
+void StartDefaultTask(void *argument);
 
+/* USER CODE BEGIN PFP */
+void MX_FREERTOS_Init(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -172,119 +182,54 @@ int main(void)
 
   /* USER CODE END 2 */
 
+  /* Init scheduler */
+  osKernelInitialize();
+
+  /* USER CODE BEGIN RTOS_MUTEX */
+  /* add mutexes, ... */
+  /* USER CODE END RTOS_MUTEX */
+
+  /* USER CODE BEGIN RTOS_SEMAPHORES */
+  /* add semaphores, ... */
+  /* USER CODE END RTOS_SEMAPHORES */
+
+  /* USER CODE BEGIN RTOS_TIMERS */
+  /* start timers, add new ones, ... */
+  /* USER CODE END RTOS_TIMERS */
+
+  /* USER CODE BEGIN RTOS_QUEUES */
+  /* add queues, ... */
+  /* USER CODE END RTOS_QUEUES */
+
+  /* Create the thread(s) */
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+
+  /* USER CODE BEGIN RTOS_THREADS */
+  MX_FREERTOS_Init();
+
+  /* add threads, ... */
+  /* USER CODE END RTOS_THREADS */
+
+  /* USER CODE BEGIN RTOS_EVENTS */
+  /* add events, ... */
+  /* USER CODE END RTOS_EVENTS */
+
   /* Initialize leds */
   BSP_LED_Init(LED2);
 
   /* Initialize USER push-button, will be used to trigger an interrupt each time it's pressed.*/
   BSP_PB_Init(BUTTON_USER, BUTTON_MODE_EXTI);
 
+  /* Start scheduler */
+  osKernelStart();
+
+  /* We should never get here as control is now taken by the scheduler */
+
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-#if SERVO_CAL_MODE
-  while (1)
-  {
-    Servo_WriteUs(&servo_roll,  g_cal_us);
-    Servo_WriteUs(&servo_pitch, g_cal_us);
-    HAL_Delay(20);
-    /* USER CODE END WHILE */
-
-    /* USER CODE BEGIN 3 */
-  }
-#else
-  /* 1. DWT hassas zaman sayacını başlat */
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-    DWT->CYCCNT = 0;
-    DWT->CTRL  |= DWT_CTRL_CYCCNTENA_Msk;
-    const uint32_t PERIOD = SystemCoreClock / 100; /* Tam 10 ms (100 Hz) */
-
-    /* 2. Başlangıç açısını ivmeölçerden al */
-    if (sensor_status == 1 && MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK)
-    {
-        accel_x_g = ((ax / ACCEL_SENS) - ACC_X_OFFSET) / ACC_X_SCALE;
-        accel_y_g = ((ay / ACCEL_SENS) - ACC_Y_OFFSET) / ACC_Y_SCALE;
-        accel_z_g = ((az / ACCEL_SENS) - ACC_Z_OFFSET) / ACC_Z_SCALE;
-
-        roll_acc  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
-        pitch_acc = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
-    }
-
-    float roll      = roll_acc;
-    float pitch     = pitch_acc;
-    float roll_trim = 0.0f;
-    float pitch_trim = 0.0f;
-
-    uint32_t last = DWT->CYCCNT;
-    uint8_t print_cnt = 0;
-
-    while (1)
-    {
-        uint32_t now = DWT->CYCCNT;
-        float dt = (now - last) / (float)SystemCoreClock;
-        last = now;
-
-        if (sensor_status == 1 &&
-            MPU9250_ReadAccel(&ax, &ay, &az) == HAL_OK &&
-            MPU9250_ReadGyroDPS(&gyro_x_dps, &gyro_y_dps, &gyro_z_dps) == HAL_OK)
-        {
-            /* 1. Kalibrasyonlu ivmeölçer verisi */
-            accel_x_g = ((ax / ACCEL_SENS) - ACC_X_OFFSET) / ACC_X_SCALE;
-            accel_y_g = ((ay / ACCEL_SENS) - ACC_Y_OFFSET) / ACC_Y_SCALE;
-            accel_z_g = ((az / ACCEL_SENS) - ACC_Z_OFFSET) / ACC_Z_SCALE;
-
-            roll_acc  = atan2f(accel_y_g, accel_z_g) * RAD_TO_DEG;
-            pitch_acc = atan2f(-accel_x_g, sqrtf(accel_y_g * accel_y_g + accel_z_g * accel_z_g)) * RAD_TO_DEG;
-
-            /* 2. Complementary Filter */
-            roll  = ALPHA * (roll  + gyro_x_dps * dt) + (1.0f - ALPHA) * roll_acc;
-            pitch = ALPHA * (pitch + gyro_y_dps * dt) + (1.0f - ALPHA) * pitch_acc;
-
-            /* UART üzerinden 't' ile sıfırlama (trim) desteği */
-            uint8_t key;
-            if (HAL_UART_Receive(&huart2, &key, 1, 0) == HAL_OK) {
-                if (key == 't' || key == 'T') {
-                    roll_trim  = roll;
-                    pitch_trim = pitch;
-                    PID_Reset(&pid_roll);
-                    PID_Reset(&pid_pitch);
-                }
-            }
-
-            float actual_roll  = roll  - roll_trim;
-            float actual_pitch = pitch - pitch_trim;
-
-            /* 3. PID Hesaplama */
-            float out_roll  = PID_Update(&pid_roll,  target_roll,  actual_roll,  dt);
-            float out_pitch = PID_Update(&pid_pitch, target_pitch, actual_pitch, dt);
-
-            /* 4. Servoları 90° merkez etrafında sür */
-            Servo_SetTarget(&servo_roll,  90.0f + out_roll);
-            Servo_SetTarget(&servo_pitch, 90.0f + out_pitch);
-
-            /* 10 Hz telemetri çıktısı (her 10 döngüde 1) */
-            if (++print_cnt >= 10) {
-                print_cnt = 0;
-                snprintf(uart_buf, sizeof(uart_buf),
-                         "R:%6.2f OutR:%6.2f | P:%6.2f OutP:%6.2f\r\n",
-                         actual_roll, out_roll, actual_pitch, out_pitch);
-                HAL_UART_Transmit(&huart2, (uint8_t *)uart_buf, strlen(uart_buf), 20);
-            }
-        }
-        else
-        {
-            /* Sensör okunamazsa servoları güvenli merkeze (90°) çek */
-            Servo_SetTarget(&servo_roll,  90.0f);
-            Servo_SetTarget(&servo_pitch, 90.0f);
-        }
-
-        /* Servo PWM güncellemesi (kendi içinde 20 ms kontrolü yapar) */
-        Servo_Update(&servo_roll);
-        Servo_Update(&servo_pitch);
-
-        /* Döngüyü tam 10 ms (100 Hz) sabit tut */
-        while ((DWT->CYCCNT - now) < PERIOD);
-    }
-#endif
+while(1){}
   /* USER CODE END 3 */
 }
 
@@ -497,6 +442,47 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 
 /* USER CODE END 4 */
+
+/* USER CODE BEGIN Header_StartDefaultTask */
+/**
+  * @brief  Function implementing the defaultTask thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
+{
+  /* USER CODE BEGIN 5 */
+  /* Infinite loop */
+  for(;;)
+  {
+    BSP_LED_Toggle(LED2);
+    osDelay(500);
+  }
+  /* USER CODE END 5 */
+}
+
+/**
+  * @brief  Period elapsed callback in non blocking mode
+  * @note   This function is called  when TIM6 interrupt took place, inside
+  * HAL_TIM_IRQHandler(). It makes a direct call to HAL_IncTick() to increment
+  * a global variable "uwTick" used as application time base.
+  * @param  htim : TIM handle
+  * @retval None
+  */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+  /* USER CODE BEGIN Callback 0 */
+
+  /* USER CODE END Callback 0 */
+  if (htim->Instance == TIM6)
+  {
+    HAL_IncTick();
+  }
+  /* USER CODE BEGIN Callback 1 */
+
+  /* USER CODE END Callback 1 */
+}
 
 /**
   * @brief  This function is executed in case of error occurrence.
